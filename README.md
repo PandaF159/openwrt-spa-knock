@@ -49,7 +49,16 @@ SPA reduces attack surface; it does **not** patch anything. Vulnerabilities that
 
 ## Setup
 
-On the router (SSH), edit the dummy values or pass them as env vars:
+First download the script onto the router (SSH). Read it before running — don't pipe it blindly into a shell:
+
+```sh
+wget -O openwrt-spa-setup.sh https://raw.githubusercontent.com/PandaF159/openwrt-spa-knock/main/openwrt-spa-setup.sh
+less openwrt-spa-setup.sh
+```
+
+No `wget` HTTPS support? Clone the repo on your PC instead (`git clone https://github.com/PandaF159/openwrt-spa-knock.git`) and `scp` the script over.
+
+Then run it, editing the dummy values or passing them as env vars:
 
 ```sh
 SPA_UDP_PORT=41234 \
