@@ -1,0 +1,11 @@
+# Copy to ~/.fwknoprc and fill in your own values.
+# The setup script writes a ready-made version to /root/fwknop/client.fwknoprc
+# on the router. Never commit a filled-in copy.
+[spa-svc]
+ACCESS                      tcp/8443
+SPA_SERVER                  vault.example.com
+SPA_SERVER_PORT             41234
+KEY_BASE64                  REPLACE_WITH_KEY_BASE64
+HMAC_KEY_BASE64             REPLACE_WITH_HMAC_KEY_BASE64
+USE_HMAC                    Y
+FW_TIMEOUT                  3600

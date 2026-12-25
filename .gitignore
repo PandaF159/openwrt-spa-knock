@@ -1,0 +1,9 @@
+# Secrets — never commit
+keys.txt
+*.fwknoprc
+!client.fwknoprc.example
+client.fwknoprc
+qr-*.png
+*.backup
+uci-export*
+.DS_Store

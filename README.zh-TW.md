@@ -1,0 +1,92 @@
+# OpenWrt SPA Knock
+
+[English](README.md) | **繁體中文** | [简体中文](README.zh-CN.md)
+
+[![Donate on Ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/pandaf159)
+
+用 **fwknop SPA**（Single Packet Authorization，單包授權）在 OpenWrt 上隱藏自架服務（例如 Vaultwarden）：服務埠平時對互聯網關閉，只有持有 SPA 密鑰的裝置敲門後，才暫時對該來源 IP 開放。
+
+> **測試狀態：** 這是作者在自己 OpenWrt 路由器（fw4/nftables）上保護 Vaultwarden 的實際做法。安裝腳本**未**在全新路由器或其他 OpenWrt 版本上完整重測——執行前請先閱讀，並用流動數據驗證後才依賴它。
+
+## 原理
+
+```
+手機 / 電腦                     互聯網                       OpenWrt
+fwknop 客戶端  -- UDP 敲門（加密 + HMAC） ------------------>  fwknopd
+                                                                | 驗證成功？
+                                                                v
+                                                          nft set：來源 IP
+                                                          放行 3600 秒
+瀏覽器 / App   -- TCP 8443 -------------------------------->  DNAT 到內網服務
+```
+
+- WAN 長期只開放 UDP 敲門埠。服務 TCP 埠**不做** port forward，掃描器只會看到 filtered。
+- fwknopd 2.6.x 預期 iptables，但 OpenWrt fw4 用 nftables——所以腳本用 `CMD_CYCLE_OPEN` 把來源 IP 寫入 fw4 ipset，DNAT 規則只匹配 set 內的 IP，逾時自動收回。
+- 只支援 IPv4。不要為服務主機名發布 AAAA 記錄；路由器在 CGNAT 後面也用不了（需要公網 IPv4）。
+
+SPA 減少的是攻擊面，**不會修補**漏洞。必須先連到服務才能利用的漏洞，從互聯網會變得難以攻擊——例如 Vaultwarden [CVE-2024-55225](https://nvd.nist.gov/vuln/detail/CVE-2024-55225)（冒充用戶，< 1.32.5）、[CVE-2026-43914](https://nvd.nist.gov/vuln/detail/CVE-2026-43914)（Email 2FA 撞庫 oracle，< 1.35.4，只在啟用 Email 2FA 時）、[CVE-2026-116678](https://nvd.nist.gov/vuln/detail/CVE-2026-116678)（icon 下載器 SSRF，< 1.37.0，只在啟用內部 icon 下載時）。服務仍要更新、用強密碼加 2FA、關閉其他暴露埠。如果你能長期開 VPN（WireGuard/Tailscale），通常更省事。
+
+## 安裝
+
+在路由器上（SSH），改 dummy 值或用環境變數傳入：
+
+```sh
+SPA_UDP_PORT=41234 \
+SERVICE_PORT=8443 \
+SERVICE_LAN_IP=192.168.10.50 \
+SPA_SERVER=vault.example.com \
+FW_TIMEOUT=3600 \
+sh openwrt-spa-setup.sh
+```
+
+腳本會安裝官方 `fwknopd`/`fwknop` 套件、在路由器上產生密鑰（`/root/fwknop/keys.txt`，權限 600）、設定 fwknopd 與 fw4 ipset/DNAT，並寫出客戶端設定 `/root/fwknop/client.fwknoprc`。重複執行會更新同一組防火牆設定，不會重複新增。
+
+完成後請手動確認：
+
+- 舊有的服務埠**永久** WAN forward 已移除——否則 SPA 等於沒保護。
+- DDNS 主機名指向路由器公網 IP，而且是 **DNS only**（不要 Cloudflare 橙雲代理，它載不了 UDP 敲門封包）。
+- 服務跑在內網主機（DNAT 目標）上，不是路由器本身。
+
+## 客戶端
+
+把 `/root/fwknop/client.fwknoprc` 安全地複製到你的裝置（內含密鑰——絕不要 commit）。範本：[client.fwknoprc.example](client.fwknoprc.example)。
+
+```sh
+fwknop -n spa-svc -R -f 3600        # 敲門，自動偵測公網 IP
+# 之後連線：https://vault.example.com:8443
+```
+
+App：Android 用 Fwknop2，或 Tasker 執行本機 `fwknop`；iPhone 用 PortGuard；Windows 用 `fwknop` CLI。LuCI（Services → Firewall Knock Daemon）可顯示密鑰 QR code；埠與 timeout 仍要在 App 內核對。
+
+## 驗證（用流動數據，不要用內網 Wi-Fi）
+
+1. 未敲門：`nc -vz vault.example.com 8443` 應失敗／逾時。
+2. 敲門一次，路由器上 `nft list set inet fw4 spa_allow_svc` 應見到你的公網 IP。
+3. `https://vault.example.com:8443` 可連；逾時後再次不通。
+4. 錯密鑰不應開窗。
+
+在家 Wi-Fi 敲門通常不經過 WAN 介面，內網測試證明不了什麼。內網用內部地址直連仍然可用——這是預期行為。
+
+## 移除
+
+```sh
+/etc/init.d/fwknopd disable; /etc/init.d/fwknopd stop
+# 在 LuCI（Network → Firewall）或用 uci delete 移除
+# spa-svc redirect、spa_allow_svc ipset 與 Allow-SPA-* 規則，然後：
+uci commit firewall && /etc/init.d/firewall reload
+rm -rf /root/fwknop
+```
+
+## 絕不要 commit
+
+`KEY_BASE64` / `HMAC_KEY_BASE64`、真實 `.fwknoprc`、真實 DDNS/IP、LuCI QR 截圖、路由器備份。每個安裝環境都要自己產生密鑰。附帶的 `.gitignore` 已涵蓋常見檔名。
+
+## 捐助
+
+如果這套做法幫你的服務避開了掃描器，歡迎請我喝杯咖啡。
+
+[![Donate on Ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/pandaf159)
+
+## 授權
+
+[MIT](LICENSE)

@@ -1,0 +1,92 @@
+# OpenWrt SPA Knock
+
+**English** | [繁體中文](README.zh-TW.md) | [简体中文](README.zh-CN.md)
+
+[![Donate on Ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/pandaf159)
+
+Hide a self-hosted service (e.g. Vaultwarden) behind **fwknop SPA** (Single Packet Authorization) on OpenWrt: the service port stays closed to the internet until a device holding the SPA keys knocks, then it opens for that source IP only, for a limited time.
+
+> **Testing status:** This is the setup the author runs on their own OpenWrt router (fw4/nftables) to protect a Vaultwarden instance. The setup script has **not** been re-tested end-to-end on a fresh router or other OpenWrt versions — read it before running, and test from mobile data before relying on it.
+
+## How it works
+
+```
+Phone / PC                      Internet                     OpenWrt
+fwknop client  -- UDP knock (encrypted + HMAC) ------------>  fwknopd
+                                                                | valid?
+                                                                v
+                                                          nft set: source IP
+                                                          allowed for 3600s
+Browser / app  -- TCP 8443 -------------------------------->  DNAT to LAN service
+```
+
+- WAN permanently exposes only the UDP knock port. The service TCP port is **not** port-forwarded; scanners see it filtered.
+- fwknopd 2.6.x expects iptables, but OpenWrt fw4 uses nftables — so the script uses `CMD_CYCLE_OPEN` to add the source IP to an fw4 ipset, and the DNAT rule only matches IPs in that set. The set timeout closes the window automatically.
+- IPv4 only. Don't publish an AAAA record for the service hostname, and this won't work behind CGNAT (the router needs a public IPv4).
+
+SPA reduces attack surface; it does **not** patch anything. Vulnerabilities that require reaching the service first become hard to exploit from the internet — e.g. Vaultwarden [CVE-2024-55225](https://nvd.nist.gov/vuln/detail/CVE-2024-55225) (user impersonation, < 1.32.5), [CVE-2026-43914](https://nvd.nist.gov/vuln/detail/CVE-2026-43914) (email-2FA brute-force oracle, < 1.35.4, only when email 2FA is enabled), [CVE-2026-116678](https://nvd.nist.gov/vuln/detail/CVE-2026-116678) (icon-downloader SSRF, < 1.37.0, only with internal icon downloading enabled). Keep the service updated, use strong passwords + 2FA, and close other exposed ports. If you can keep a VPN (WireGuard/Tailscale) always on, that's usually simpler.
+
+## Setup
+
+On the router (SSH), edit the dummy values or pass them as env vars:
+
+```sh
+SPA_UDP_PORT=41234 \
+SERVICE_PORT=8443 \
+SERVICE_LAN_IP=192.168.10.50 \
+SPA_SERVER=vault.example.com \
+FW_TIMEOUT=3600 \
+sh openwrt-spa-setup.sh
+```
+
+The script installs the official `fwknopd`/`fwknop` packages, generates keys on the router (`/root/fwknop/keys.txt`, mode 600), configures fwknopd + the fw4 ipset/DNAT, and writes a client config to `/root/fwknop/client.fwknoprc`. Re-running it updates the same firewall sections instead of duplicating them.
+
+Afterwards, manually confirm:
+
+- Any old **permanent** WAN forward of the service port is removed — otherwise SPA protects nothing.
+- The DDNS hostname points at the router's public IP and is **DNS only** (no Cloudflare orange-cloud proxy; it can't carry the UDP knock).
+- The service runs on a LAN host (the DNAT target), not on the router itself.
+
+## Client
+
+Copy `/root/fwknop/client.fwknoprc` to your device securely (it contains the keys — never commit it). Template: [client.fwknoprc.example](client.fwknoprc.example).
+
+```sh
+fwknop -n spa-svc -R -f 3600        # knock, auto-detect public IP
+# then connect: https://vault.example.com:8443
+```
+
+Apps: Android — Fwknop2 or Tasker running a local `fwknop`; iPhone — PortGuard; Windows — `fwknop` CLI. LuCI (Services → Firewall Knock Daemon) can show a QR code for the keys; still check port/timeout in the app.
+
+## Verify (from mobile data, not your LAN Wi-Fi)
+
+1. Before knocking: `nc -vz vault.example.com 8443` fails/times out.
+2. Knock once, then on the router `nft list set inet fw4 spa_allow_svc` shows your public IP.
+3. `https://vault.example.com:8443` works; after the timeout it stops working.
+4. A wrong key opens nothing.
+
+Knocking from home Wi-Fi usually doesn't pass through the WAN interface, so LAN tests prove nothing. LAN access via the internal address keeps working — that's expected.
+
+## Uninstall
+
+```sh
+/etc/init.d/fwknopd disable; /etc/init.d/fwknopd stop
+# remove the spa-svc redirect, spa_allow_svc ipset and Allow-SPA-* rule
+# in LuCI (Network → Firewall) or with uci delete, then:
+uci commit firewall && /etc/init.d/firewall reload
+rm -rf /root/fwknop
+```
+
+## Never commit
+
+`KEY_BASE64` / `HMAC_KEY_BASE64`, real `.fwknoprc`, real DDNS/IPs, LuCI QR screenshots, router backups. Every install generates its own keys. The included `.gitignore` covers the usual filenames.
+
+## Donate
+
+If this saved your service from the scanners, a coffee is appreciated.
+
+[![Donate on Ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/pandaf159)
+
+## License
+
+[MIT](LICENSE)
