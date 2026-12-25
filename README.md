@@ -4,7 +4,7 @@
 
 [![Donate on Ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/pandaf159)
 
-Hide a self-hosted service (e.g. Vaultwarden) behind **fwknop SPA** (Single Packet Authorization) on OpenWrt: the service port stays closed to the internet until a device holding the SPA keys knocks, then it opens for that source IP only, for a limited time.
+Hide any self-hosted TCP service (password manager, NAS admin panel, home automation, …) behind **fwknop SPA** (Single Packet Authorization) on OpenWrt: the service port stays closed to the internet until a device holding the SPA keys knocks, then it opens for that source IP only, for a limited time.
 
 > **Testing status:** This is the setup the author runs on their own OpenWrt router (fw4/nftables) to protect a Vaultwarden instance. The setup script has **not** been re-tested end-to-end on a fresh router or other OpenWrt versions — read it before running, and test from mobile data before relying on it.
 
@@ -43,6 +43,7 @@ Browser / app  -- TCP 8443 -------------------------------->  DNAT to LAN servic
 - WAN permanently exposes only the UDP knock port. The service TCP port is **not** port-forwarded; scanners see it filtered.
 - fwknopd 2.6.x expects iptables, but OpenWrt fw4 uses nftables — so the script uses `CMD_CYCLE_OPEN` to add the source IP to an fw4 ipset, and the DNAT rule only matches IPs in that set. The set timeout closes the window automatically.
 - IPv4 only. Don't publish an AAAA record for the service hostname, and this won't work behind CGNAT (the router needs a public IPv4).
+- One TCP service per install (the script writes a single fwknopd access stanza); UDP services are not covered. fw4/nftables only — older iptables-based OpenWrt needs a different approach.
 
 SPA reduces attack surface; it does **not** patch anything. Vulnerabilities that require reaching the service first become hard to exploit from the internet — e.g. Vaultwarden [CVE-2024-55225](https://nvd.nist.gov/vuln/detail/CVE-2024-55225) (user impersonation, < 1.32.5), [CVE-2026-43914](https://nvd.nist.gov/vuln/detail/CVE-2026-43914) (email-2FA brute-force oracle, < 1.35.4, only when email 2FA is enabled), [CVE-2026-116678](https://nvd.nist.gov/vuln/detail/CVE-2026-116678) (icon-downloader SSRF, < 1.37.0, only with internal icon downloading enabled). Keep the service updated, use strong passwords + 2FA, and close other exposed ports. If you can keep a VPN (WireGuard/Tailscale) always on, that's usually simpler.
 
@@ -100,6 +101,39 @@ rm -rf /root/fwknop
 ## Never commit
 
 `KEY_BASE64` / `HMAC_KEY_BASE64`, real `.fwknoprc`, real DDNS/IPs, LuCI QR screenshots, router backups. Every install generates its own keys. The included `.gitignore` covers the usual filenames.
+
+## Deploy with an AI agent
+
+The prompt below is vendor-neutral plain text. It works with terminal/SSH-capable coding agents — e.g. **Claude Code, Cursor, Muse CLI, Gemini CLI, Muse, Aider** — which can run the steps for you, and with chat-only assistants (ChatGPT, Claude, Gemini, …), which will output the commands for you to paste. Fill in your values first. **Never paste real SPA keys into any AI chat** — keys are generated on the router and stay there.
+
+```text
+Set up fwknop SPA on my OpenWrt router (fw4/nftables) to hide one LAN TCP
+service from the internet, following https://github.com/PandaF159/openwrt-spa-knock
+
+My values:
+- OpenWrt version:
+- SERVICE_LAN_IP:        (e.g. 192.168.10.50)
+- SERVICE_PORT:          (e.g. 8443)
+- SPA_UDP_PORT:          (pick a random high port if I leave this blank)
+- SPA_SERVER:            (my DDNS hostname, DNS only)
+- FW_TIMEOUT seconds:    (3600)
+
+Rules:
+1. First check and report: OpenWrt version, fw4 vs iptables, whether the
+   router has a public IPv4 (stop and tell me if it's behind CGNAT), and
+   any existing permanent WAN forward of SERVICE_PORT. Show me the plan
+   and wait for my confirmation before changing anything.
+2. Back up the current firewall/fwknopd config on the router before editing.
+3. Use the official fwknopd/fwknop packages and the repo's setup script;
+   don't reinvent the SPA protocol, and don't change unrelated firewall rules.
+4. Generate keys on the router only (mode 600). Never print KEY_BASE64 or
+   HMAC_KEY_BASE64 in your replies, logs, or commits.
+5. Remove/disable any permanent WAN forward of SERVICE_PORT.
+6. Afterwards give me: the client config location (not its contents),
+   verification steps from mobile data (port closed before knock, open
+   after, closed again after timeout, wrong key opens nothing), and
+   rollback steps that restore the previous config.
+```
 
 ## Donate
 
