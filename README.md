@@ -4,13 +4,13 @@
 
 [![Donate on Ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/pandaf159)
 
-Hide any self-hosted TCP service (password manager, NAS admin panel, home automation, …) behind **fwknop SPA** (Single Packet Authorization) on OpenWrt: the service port stays closed to the internet until a device holding the SPA keys knocks, then it opens for that source IP only, for a limited time.
+Hide a self-hosted TCP service running on a LAN host (password manager, NAS admin panel, home automation, …) behind **fwknop SPA** (Single Packet Authorization) on OpenWrt: the service port stays closed to the internet until a device holding the SPA keys knocks, then it opens for that source IP only, for a limited time.
 
 > **Testing status:** This is the setup the author runs on their own OpenWrt router (fw4/nftables) to protect a Vaultwarden instance. The setup script has **not** been re-tested end-to-end on a fresh router or other OpenWrt versions — read it before running, and test from mobile data before relying on it.
 
 ## Why now
 
-This setup was built in response to the run of attacks and security advisories hitting self-hosted services through 2026. Vaultwarden alone had repeated advisories — privilege-escalation and 2FA issues in March, a brute-force-protection bypass in May, an SSRF in October, and further security-fix releases in November and December — while internet-facing edge and self-hosted systems were being actively exploited elsewhere. Patching is a race you can lose by a day; the safer default is that scanners can't reach the login page at all. That's what SPA gives you: the service simply isn't there until you knock.
+This setup was built in response to the run of attacks and security advisories hitting self-hosted services through 2026. Vaultwarden alone had repeated advisories — privilege-escalation and 2FA issues in March, a brute-force-protection bypass in May, an SSRF in October, and further security-fix releases in November and December — while internet-facing edge and self-hosted systems were being actively exploited elsewhere. Some of those flaws need an authenticated account first — SPA doesn't fix authorised-user bugs, and the table below is the precise claim. But every one of them first requires reaching the service, and patching is a race you can lose by a day; the safer default is that scanners can't reach the login page at all. That's what SPA gives you: the service simply isn't there until you knock.
 
 ## SPA vs Tailscale
 
@@ -52,7 +52,7 @@ SPA reduces attack surface; it does **not** patch anything. Vulnerabilities that
 First download the script onto the router (SSH). Read it before running — don't pipe it blindly into a shell:
 
 ```sh
-wget -O openwrt-spa-setup.sh https://raw.githubusercontent.com/PandaF159/openwrt-spa-knock/main/openwrt-spa-setup.sh
+wget -O openwrt-spa-setup.sh https://raw.githubusercontent.com/PandaF159/openwrt-spa-knock/v0.1.0/openwrt-spa-setup.sh
 less openwrt-spa-setup.sh
 ```
 
@@ -73,7 +73,7 @@ The script installs the official `fwknopd`/`fwknop` packages, generates keys on 
 
 Afterwards, manually confirm:
 
-- Any old **permanent** WAN forward of the service port is removed — otherwise SPA protects nothing.
+- The script aborts if it finds an old **permanent** WAN forward of the service port — remove it and re-run, otherwise SPA protects nothing.
 - The DDNS hostname points at the router's public IP and is **DNS only** (no Cloudflare orange-cloud proxy; it can't carry the UDP knock).
 - The service runs on a LAN host (the DNAT target), not on the router itself.
 
@@ -100,12 +100,12 @@ Knocking from home Wi-Fi usually doesn't pass through the WAN interface, so LAN 
 ## Uninstall
 
 ```sh
-/etc/init.d/fwknopd disable; /etc/init.d/fwknopd stop
-# remove the spa-svc redirect, spa_allow_svc ipset and Allow-SPA-* rule
-# in LuCI (Network → Firewall) or with uci delete, then:
-uci commit firewall && /etc/init.d/firewall reload
-rm -rf /root/fwknop
+wget -O openwrt-spa-uninstall.sh https://raw.githubusercontent.com/PandaF159/openwrt-spa-knock/v0.1.0/openwrt-spa-uninstall.sh
+less openwrt-spa-uninstall.sh   # read it first
+sh openwrt-spa-uninstall.sh     # KEEP_KEYS=1 to keep keys/backups
 ```
+
+It backs up the current config, removes the SPA redirect/ipset/`Allow-SPA-*` rules, stops fwknopd, clears the keys from its UCI config, and deletes `/root/fwknop`.
 
 ## Never commit
 
@@ -123,7 +123,7 @@ My values:
 - OpenWrt version:
 - SERVICE_LAN_IP:        (e.g. 192.168.10.50)
 - SERVICE_PORT:          (e.g. 8443)
-- SPA_UDP_PORT:          (pick a random high port if I leave this blank)
+- SPA_UDP_PORT:          (if blank, pick a random high port and pass it explicitly; the script default is 41234)
 - SPA_SERVER:            (my DDNS hostname, DNS only)
 - FW_TIMEOUT seconds:    (3600)
 
