@@ -4,7 +4,7 @@
 
 [![Donate on Ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/pandaf159)
 
-用 **fwknop SPA**（Single Packet Authorization，單包授權）在 OpenWrt 上隱藏自架服務（例如 Vaultwarden）：服務埠平時對互聯網關閉，只有持有 SPA 密鑰的裝置敲門後，才暫時對該來源 IP 開放。
+用 **fwknop SPA**（Single Packet Authorization，單包授權）在 OpenWrt 上隱藏任何自架 TCP 服務（密碼庫、NAS 管理後台、家居自動化……）：服務埠平時對互聯網關閉，只有持有 SPA 密鑰的裝置敲門後，才暫時對該來源 IP 開放。
 
 > **測試狀態：** 這是作者在自己 OpenWrt 路由器（fw4/nftables）上保護 Vaultwarden 的實際做法。安裝腳本**未**在全新路由器或其他 OpenWrt 版本上完整重測——執行前請先閱讀，並用流動數據驗證後才依賴它。
 
@@ -43,6 +43,7 @@ fwknop 客戶端  -- UDP 敲門（加密 + HMAC） ------------------>  fwknopd
 - WAN 長期只開放 UDP 敲門埠。服務 TCP 埠**不做** port forward，掃描器只會看到 filtered。
 - fwknopd 2.6.x 預期 iptables，但 OpenWrt fw4 用 nftables——所以腳本用 `CMD_CYCLE_OPEN` 把來源 IP 寫入 fw4 ipset，DNAT 規則只匹配 set 內的 IP，逾時自動收回。
 - 只支援 IPv4。不要為服務主機名發布 AAAA 記錄；路由器在 CGNAT 後面也用不了（需要公網 IPv4）。
+- 每次安裝保護一個 TCP 服務（腳本只寫一組 fwknopd access 設定）；不涵蓋 UDP 服務。只支援 fw4/nftables——舊版 iptables 的 OpenWrt 需要另一套做法。
 
 SPA 減少的是攻擊面，**不會修補**漏洞。必須先連到服務才能利用的漏洞，從互聯網會變得難以攻擊——例如 Vaultwarden [CVE-2024-55225](https://nvd.nist.gov/vuln/detail/CVE-2024-55225)（冒充用戶，< 1.32.5）、[CVE-2026-43914](https://nvd.nist.gov/vuln/detail/CVE-2026-43914)（Email 2FA 撞庫 oracle，< 1.35.4，只在啟用 Email 2FA 時）、[CVE-2026-116678](https://nvd.nist.gov/vuln/detail/CVE-2026-116678)（icon 下載器 SSRF，< 1.37.0，只在啟用內部 icon 下載時）。服務仍要更新、用強密碼加 2FA、關閉其他暴露埠。如果你能長期開 VPN（WireGuard/Tailscale），通常更省事。
 
@@ -100,6 +101,37 @@ rm -rf /root/fwknop
 ## 絕不要 commit
 
 `KEY_BASE64` / `HMAC_KEY_BASE64`、真實 `.fwknoprc`、真實 DDNS/IP、LuCI QR 截圖、路由器備份。每個安裝環境都要自己產生密鑰。附帶的 `.gitignore` 已涵蓋常見檔名。
+
+## 用 AI agent 部署
+
+下面的 prompt 是不綁廠商的純文字。支援能執行終端機／SSH 的 coding agent——例如 **Claude Code、Cursor、Muse CLI、Gemini CLI、Muse、Aider**——它們可以直接幫你執行；也支援純聊天助手（ChatGPT、Claude、Gemini 等），它們會輸出指令讓你自己貼上執行。先填好你的值。**絕不要把真實 SPA 密鑰貼進任何 AI 聊天**——密鑰在路由器上產生，也只留在路由器上。
+
+```text
+請在我的 OpenWrt 路由器（fw4/nftables）上設定 fwknop SPA，把一個內網 TCP
+服務藏起來不暴露在互聯網，做法參考 https://github.com/PandaF159/openwrt-spa-knock
+
+我的值：
+- OpenWrt 版本：
+- SERVICE_LAN_IP：（例如 192.168.10.50）
+- SERVICE_PORT：（例如 8443）
+- SPA_UDP_PORT：（留空就幫我隨機選一個高位埠）
+- SPA_SERVER：（我的 DDNS 主機名，DNS only）
+- FW_TIMEOUT 秒：（3600）
+
+規則：
+1. 先檢查並報告：OpenWrt 版本、fw4 還是 iptables、路由器是否有公網 IPv4
+   （如果在 CGNAT 後面就停下來告訴我）、以及 SERVICE_PORT 現有的永久 WAN
+   forward。先給我看計劃，等我確認才改任何東西。
+2. 修改前先在路由器上備份現有的防火牆／fwknopd 設定。
+3. 用官方 fwknopd/fwknop 套件和該 repo 的安裝腳本；不要重寫 SPA 協議，
+   不要改其他無關的防火牆規則。
+4. 密鑰只在路由器上產生（權限 600）。絕不要在回覆、日誌或 commit 中
+   打印 KEY_BASE64 或 HMAC_KEY_BASE64。
+5. 移除／停用 SERVICE_PORT 的任何永久 WAN forward。
+6. 完成後給我：客戶端設定檔的位置（不是內容）、用流動數據驗證的步驟
+   （敲門前埠關閉、敲門後開啟、逾時後再關閉、錯密鑰不開窗），以及
+   還原到之前設定的 rollback 步驟。
+```
 
 ## 捐助
 
