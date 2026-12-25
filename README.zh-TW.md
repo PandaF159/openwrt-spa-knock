@@ -52,7 +52,7 @@ SPA 減少的是攻擊面，**不會修補**漏洞。必須先連到服務才能
 先把腳本下載到路由器（SSH）。執行前先閱讀內容——不要盲目 pipe 進 shell：
 
 ```sh
-wget -O openwrt-spa-setup.sh https://raw.githubusercontent.com/PandaF159/openwrt-spa-knock/v0.1.0/openwrt-spa-setup.sh
+wget -O openwrt-spa-setup.sh https://raw.githubusercontent.com/PandaF159/openwrt-spa-knock/v0.1.1/openwrt-spa-setup.sh
 less openwrt-spa-setup.sh
 ```
 
@@ -100,7 +100,7 @@ App：Android 用 Fwknop2，或 Tasker 執行本機 `fwknop`；iPhone 用 PortGu
 ## 移除
 
 ```sh
-wget -O openwrt-spa-uninstall.sh https://raw.githubusercontent.com/PandaF159/openwrt-spa-knock/v0.1.0/openwrt-spa-uninstall.sh
+wget -O openwrt-spa-uninstall.sh https://raw.githubusercontent.com/PandaF159/openwrt-spa-knock/v0.1.1/openwrt-spa-uninstall.sh
 less openwrt-spa-uninstall.sh   # 先閱讀內容
 sh openwrt-spa-uninstall.sh     # KEEP_KEYS=1 可保留密鑰／備份
 ```
