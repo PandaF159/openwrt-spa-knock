@@ -8,6 +8,10 @@ Hide a self-hosted service (e.g. Vaultwarden) behind **fwknop SPA** (Single Pack
 
 > **Testing status:** This is the setup the author runs on their own OpenWrt router (fw4/nftables) to protect a Vaultwarden instance. The setup script has **not** been re-tested end-to-end on a fresh router or other OpenWrt versions — read it before running, and test from mobile data before relying on it.
 
+## Why now
+
+This setup was built in response to the run of attacks and security advisories hitting self-hosted services through 2026. Vaultwarden alone had repeated advisories — privilege-escalation and 2FA issues in March, a brute-force-protection bypass in May, an SSRF in October, and further security-fix releases in November and December — while internet-facing edge and self-hosted systems were being actively exploited elsewhere. Patching is a race you can lose by a day; the safer default is that scanners can't reach the login page at all. That's what SPA gives you: the service simply isn't there until you knock.
+
 ## How it works
 
 ```
