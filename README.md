@@ -10,23 +10,23 @@ Hide a self-hosted TCP service running on a LAN host (password manager, NAS admi
 
 ## Why now
 
-This setup was built in response to the run of attacks and security advisories hitting self-hosted services through 2026. Vaultwarden alone had repeated advisories — privilege-escalation and 2FA issues in March, a brute-force-protection bypass in May, an SSRF in October, and further security-fix releases in November and December — while internet-facing edge and self-hosted systems were being actively exploited elsewhere. Some of those flaws need an authenticated account first — SPA doesn't fix authorised-user bugs, and the table below is the precise claim. But every one of them first requires reaching the service, and patching is a race you can lose by a day; the safer default is that scanners can't reach the login page at all. That's what SPA gives you: the service simply isn't there until you knock.
+This setup was built in response to the series of attacks and security advisories affecting self-hosted services throughout 2026. Vaultwarden alone had repeated advisories — privilege-escalation and 2FA issues in March, a brute-force-protection bypass in May, an SSRF in October, and further security-fix releases in November and December — while internet-facing edge and self-hosted systems were being actively exploited elsewhere. Some of those flaws need an authenticated account first — SPA does not fix flaws that require an authorized account; the CVE table below states the claim precisely. But all of them first require reaching the service, and patching is a race you can lose by a single day; the safer default is that scanners can't reach the login page at all. That's what SPA gives you: the service simply isn't there until you knock.
 
 ## SPA vs Tailscale
 
 | | This SPA setup | Tailscale |
 |---|---|---|
 | Public IP / DDNS | Required (public IPv4; fails behind CGNAT) | Not required — NAT traversal built in |
-| Client | Knock once, then use the normal app/browser; nothing stays running | App installed and VPN kept on (uses the phone's single VPN slot) |
+| Client | Knock once, then use the normal app or browser; no client needs to stay running | App installed and VPN kept on (uses the phone's single VPN slot) |
 | Encryption | None by itself — relies on the service's TLS | WireGuard tunnel encrypts everything |
 | Identity & access control | Shared key + source IP; everyone behind that IP shares the window | Per-device identity, ACLs per user/service |
 | Devices that can't run a client | Works — anything that can reach the hostname after a knock from the same network | Needs a subnet router, or Funnel (which exposes it publicly again) |
 | Third-party dependency | None — your keys, your router | Tailscale account + coordination servers (DERP relays if direct connection fails) |
-| Exposure | Port invisible until knock; after knock, open to that IP for the timeout | Service never on the public internet at all |
-| Scope | One knocked port at a time; re-knock when IP changes or window expires | Whole mesh: MagicDNS, subnet routes, exit node, roaming across networks |
+| Exposure | Port is invisible until you knock; afterwards it is open to that IP until the timeout | Service never on the public internet at all |
+| Scope | Opens one port at a time; knock again when your IP changes or the window expires | Whole mesh: MagicDNS, subnet routes, exit node, roaming across networks |
 | Revoking a device | Rotate the shared key everywhere | Remove the device in the admin console |
 
-**Verdict:** if you can keep Tailscale always on, it's simpler and stronger. SPA fits when you don't want a permanent VPN, the app doesn't play well with VPN/SSO gates, or you don't want a third-party control plane — at the cost of needing a public IPv4 and knocking before you connect.
+**Verdict:** if you can keep Tailscale always on, it is simpler and stronger. SPA is the better fit when you don't want a permanent VPN, the app doesn't play well with VPN/SSO gates, or you don't want a third-party control plane — at the cost of needing a public IPv4 and knocking before you connect.
 
 ## How it works
 
@@ -40,12 +40,20 @@ fwknop client  -- UDP knock (encrypted + HMAC) ------------>  fwknopd
 Browser / app  -- TCP 8443 -------------------------------->  DNAT to LAN service
 ```
 
-- WAN permanently exposes only the UDP knock port. The service TCP port is **not** port-forwarded; scanners see it filtered.
+- The WAN side permanently exposes only the UDP knock port. The service TCP port is **not** port-forwarded; to scanners it appears filtered.
 - fwknopd 2.6.x expects iptables, but OpenWrt fw4 uses nftables — so the script uses `CMD_CYCLE_OPEN` to add the source IP to an fw4 ipset, and the DNAT rule only matches IPs in that set. The set timeout closes the window automatically.
 - IPv4 only. Don't publish an AAAA record for the service hostname, and this won't work behind CGNAT (the router needs a public IPv4).
 - One TCP service per install (the script writes a single fwknopd access stanza); UDP services are not covered. fw4/nftables only — older iptables-based OpenWrt needs a different approach.
 
-SPA reduces attack surface; it does **not** patch anything. Vulnerabilities that require reaching the service first become hard to exploit from the internet — e.g. Vaultwarden [CVE-2024-55225](https://nvd.nist.gov/vuln/detail/CVE-2024-55225) (user impersonation, < 1.32.5), [CVE-2026-43914](https://nvd.nist.gov/vuln/detail/CVE-2026-43914) (email-2FA brute-force oracle, < 1.35.4, only when email 2FA is enabled), [CVE-2026-116678](https://nvd.nist.gov/vuln/detail/CVE-2026-116678) (icon-downloader SSRF, < 1.37.0, only with internal icon downloading enabled). Keep the service updated, use strong passwords + 2FA, and close other exposed ports. If you can keep a VPN (WireGuard/Tailscale) always on, that's usually simpler.
+SPA reduces the attack surface; it does **not** patch anything. What it does is make vulnerabilities that require reaching the service first hard to exploit from the internet. Recent Vaultwarden examples:
+
+| CVE | Affected versions | Issue | Why SPA helps |
+|---|---|---|---|
+| [CVE-2024-55225](https://nvd.nist.gov/vuln/detail/CVE-2024-55225) | < 1.32.5 | Unauthenticated user impersonation, including administrators | Attackers cannot reach the identity endpoint |
+| [CVE-2026-43914](https://nvd.nist.gov/vuln/detail/CVE-2026-43914) | < 1.35.4 | Email-2FA endpoint acts as a password oracle, bypassing brute-force protection (only when email 2FA is enabled) | Attackers cannot reach the 2FA endpoint |
+| [CVE-2026-116678](https://nvd.nist.gov/vuln/detail/CVE-2026-116678) | < 1.37.0 | Icon-downloader SSRF into loopback/private addresses (only with internal icon downloading enabled) | Attackers cannot reach the icon endpoint |
+
+Keep the service updated, use strong passwords and 2FA, and close other exposed ports. If you can keep a VPN (WireGuard/Tailscale) always on, that is usually simpler.
 
 ## Setup
 
@@ -69,9 +77,9 @@ FW_TIMEOUT=3600 \
 sh openwrt-spa-setup.sh
 ```
 
-The script installs the official `fwknopd`/`fwknop` packages, generates keys on the router (`/root/fwknop/keys.txt`, mode 600), configures fwknopd + the fw4 ipset/DNAT, and writes a client config to `/root/fwknop/client.fwknoprc`. Re-running it updates the same firewall sections instead of duplicating them.
+The script installs the official `fwknopd`/`fwknop` packages, generates keys on the router (`/root/fwknop/keys.txt`, mode 600), configures fwknopd and the fw4 ipset and DNAT rule, and writes a client config to `/root/fwknop/client.fwknoprc`. Re-running it updates the same firewall sections instead of duplicating them.
 
-Afterwards, manually confirm:
+After it finishes, confirm manually:
 
 - The script aborts if it finds an old **permanent** WAN forward of the service port — remove it and re-run, otherwise SPA protects nothing.
 - The DDNS hostname points at the router's public IP and is **DNS only** (no Cloudflare orange-cloud proxy; it can't carry the UDP knock).
@@ -86,7 +94,7 @@ fwknop -n spa-svc -R -f 3600        # knock, auto-detect public IP
 # then connect: https://vault.example.com:8443
 ```
 
-Apps: Android — Fwknop2 or Tasker running a local `fwknop`; iPhone — PortGuard; Windows — `fwknop` CLI. LuCI (Services → Firewall Knock Daemon) can show a QR code for the keys; still check port/timeout in the app.
+Apps: Android — Fwknop2 or Tasker running a local `fwknop`; iPhone — PortGuard; Windows — `fwknop` CLI. LuCI (Services → Firewall Knock Daemon) can show a QR code for the keys; still verify the port and timeout in the app.
 
 ## Verify (from mobile data, not your LAN Wi-Fi)
 
@@ -95,7 +103,7 @@ Apps: Android — Fwknop2 or Tasker running a local `fwknop`; iPhone — PortGua
 3. `https://vault.example.com:8443` works; after the timeout it stops working.
 4. A wrong key opens nothing.
 
-Knocking from home Wi-Fi usually doesn't pass through the WAN interface, so LAN tests prove nothing. LAN access via the internal address keeps working — that's expected.
+Knocking from home Wi-Fi usually doesn't pass through the WAN interface, so testing from the LAN proves nothing. LAN access via the internal address keeps working — that's expected.
 
 ## Uninstall
 
@@ -109,7 +117,7 @@ It backs up the current config, removes the SPA redirect/ipset/`Allow-SPA-*` rul
 
 ## Never commit
 
-`KEY_BASE64` / `HMAC_KEY_BASE64`, real `.fwknoprc`, real DDNS/IPs, LuCI QR screenshots, router backups. Every install generates its own keys. The included `.gitignore` covers the usual filenames.
+`KEY_BASE64` / `HMAC_KEY_BASE64`, real `.fwknoprc`, real DDNS/IPs, LuCI QR screenshots, router backups. Each installation must generate its own keys. The included `.gitignore` covers the usual filenames.
 
 ## Deploy with an AI agent
 
