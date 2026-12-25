@@ -51,7 +51,11 @@ command -v uci >/dev/null 2>&1 || { echo "uci not found — is this OpenWrt?" >&
 # by some other rule: SPA would protect nothing. Our own SPA-gated redirect
 # (same name, ipset-gated) is fine and gets updated below.
 EXPOSED=$(uci show firewall 2>/dev/null | awk -v port="$SERVICE_PORT" -v ours="$REDIRECT_NAME" '
-  /^firewall\.[^.]+\.(name|src|src_dport|dest_port|proto|target|ipset)=/ {
+  /^firewall\.[^.]+=(redirect|rule)$/ {
+    split($0, a, "."); sec=a[2]; sub(/=.*/, "", sec)
+    split($0, b, "="); type[sec]=b[2]; secs[sec]=1; next
+  }
+  /^firewall\.[^.]+\.(name|src|src_dport|dest_port|proto|target|ipset|enabled)=/ {
     split($0, a, "."); sec=a[2]
     sub(/^firewall\.[^.]+\./, ""); split($0, b, "=")
     key=b[1]; val=substr($0, length(key)+2); gsub(/'"'"'/, "", val)
@@ -61,9 +65,10 @@ EXPOSED=$(uci show firewall 2>/dev/null | awk -v port="$SERVICE_PORT" -v ours="$
     for (sec in secs) {
       if (v[sec,"name"] == ours) continue
       if (v[sec,"src"] != "wan") continue
-      if (v[sec,"src_dport"] == port && v[sec,"target"] == "DNAT" && v[sec,"ipset"] == "")
+      if (v[sec,"enabled"] == "0") continue
+      if (type[sec] == "redirect" && v[sec,"src_dport"] == port && v[sec,"ipset"] == "")
         print "redirect " v[sec,"name"] " forwards wan tcp/" port " permanently"
-      else if (v[sec,"dest_port"] == port && v[sec,"target"] == "ACCEPT" && v[sec,"proto"] != "udp")
+      else if (type[sec] == "rule" && v[sec,"dest_port"] == port && v[sec,"target"] == "ACCEPT" && v[sec,"proto"] != "udp" && v[sec,"ipset"] == "")
         print "rule " v[sec,"name"] " accepts wan tcp/" port " permanently"
     }
   }')
@@ -72,6 +77,32 @@ if [ -n "$EXPOSED" ]; then
   echo "$EXPOSED" >&2
   echo "Remove or disable that permanent forward first, then re-run." >&2
   exit 1
+fi
+
+# --- public IPv4 check: SPA needs the router itself on a public IPv4 ---
+# Behind CGNAT or double NAT the knock never reaches this router.
+# Set ALLOW_PRIVATE_WAN=1 if you know an upstream device forwards to you.
+WAN_IP=""
+if command -v ubus >/dev/null 2>&1; then
+  WAN_IP=$(ubus call "network.interface.${WAN_NETWORK}" status 2>/dev/null \
+    | sed -n 's/.*"address": *"\([0-9.]*\)".*/\1/p' | head -n 1)
+fi
+if [ -n "$WAN_IP" ]; then
+  case "$WAN_IP" in
+    10.*|192.168.*|169.254.*|127.*|172.1[6-9].*|172.2[0-9].*|172.3[01].*|100.6[4-9].*|100.[7-9][0-9].*|100.1[01][0-9].*|100.12[0-7].*)
+      if [ "${ALLOW_PRIVATE_WAN:-0}" = "1" ]; then
+        echo "WARNING: WAN address $WAN_IP is private/CGNAT; continuing because ALLOW_PRIVATE_WAN=1."
+      else
+        echo "ABORT: WAN address $WAN_IP is private/CGNAT — SPA knocks from the" >&2
+        echo "internet cannot reach this router. Get a public IPv4 from your ISP," >&2
+        echo "or set ALLOW_PRIVATE_WAN=1 if an upstream device forwards UDP/TCP to you." >&2
+        exit 1
+      fi
+      ;;
+    *) echo "WAN public IPv4: $WAN_IP" ;;
+  esac
+else
+  echo "WARNING: could not determine WAN IPv4; make sure the router has a public IPv4 (not CGNAT)."
 fi
 
 # --- back up current config before touching it ---
