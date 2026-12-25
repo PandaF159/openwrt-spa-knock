@@ -52,7 +52,7 @@ SPA reduces attack surface; it does **not** patch anything. Vulnerabilities that
 First download the script onto the router (SSH). Read it before running — don't pipe it blindly into a shell:
 
 ```sh
-wget -O openwrt-spa-setup.sh https://raw.githubusercontent.com/PandaF159/openwrt-spa-knock/v0.1.0/openwrt-spa-setup.sh
+wget -O openwrt-spa-setup.sh https://raw.githubusercontent.com/PandaF159/openwrt-spa-knock/v0.1.1/openwrt-spa-setup.sh
 less openwrt-spa-setup.sh
 ```
 
@@ -100,7 +100,7 @@ Knocking from home Wi-Fi usually doesn't pass through the WAN interface, so LAN 
 ## Uninstall
 
 ```sh
-wget -O openwrt-spa-uninstall.sh https://raw.githubusercontent.com/PandaF159/openwrt-spa-knock/v0.1.0/openwrt-spa-uninstall.sh
+wget -O openwrt-spa-uninstall.sh https://raw.githubusercontent.com/PandaF159/openwrt-spa-knock/v0.1.1/openwrt-spa-uninstall.sh
 less openwrt-spa-uninstall.sh   # read it first
 sh openwrt-spa-uninstall.sh     # KEEP_KEYS=1 to keep keys/backups
 ```
