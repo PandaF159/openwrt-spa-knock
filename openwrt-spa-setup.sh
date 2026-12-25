@@ -22,7 +22,69 @@ done
 # Some libfko builds reject very large timeouts; keep the window short anyway.
 [ "$FW_TIMEOUT" -ge 60 ] && [ "$FW_TIMEOUT" -le 65000 ] || { echo "FW_TIMEOUT must be 60..65000" >&2; exit 1; }
 case "$SET_NAME" in *[!A-Za-z0-9_]*) echo "SET_NAME: letters, digits, underscore only" >&2; exit 1;; esac
-case "$SERVICE_LAN_IP" in *[!0-9.]*) echo "SERVICE_LAN_IP must be an IPv4 address" >&2; exit 1;; esac
+case "$REDIRECT_NAME" in *[!A-Za-z0-9_-]*) echo "REDIRECT_NAME: letters, digits, underscore, dash only" >&2; exit 1;; esac
+case "$WAN_NETWORK" in *[!A-Za-z0-9_-]*) echo "WAN_NETWORK: letters, digits, underscore, dash only" >&2; exit 1;; esac
+# IPv4: four numeric octets, each 0-255
+OLD_IFS=$IFS; IFS=.; set -- $SERVICE_LAN_IP; IFS=$OLD_IFS
+[ "$#" -eq 4 ] || { echo "SERVICE_LAN_IP must be an IPv4 address" >&2; exit 1; }
+for octet in "$@"; do
+  is_num "$octet" && [ "$octet" -le 255 ] || { echo "SERVICE_LAN_IP octet out of range: $octet" >&2; exit 1; }
+done
+# Hostname: labels of letters/digits/dash separated by dots, no scheme/port
+case "$SPA_SERVER" in
+  *[!A-Za-z0-9.-]*|.*|*.|*..*|-*|*-) echo "SPA_SERVER must be a plain hostname (no scheme, port or spaces)" >&2; exit 1;;
+esac
+
+# --- environment checks, before changing anything ---
+command -v nft >/dev/null 2>&1 && command -v fw4 >/dev/null 2>&1 || {
+  echo "fw4/nftables not found. This script is for OpenWrt with fw4 only;" >&2
+  echo "older iptables-based OpenWrt needs a different approach. Aborting." >&2
+  exit 1
+}
+nft list table inet fw4 >/dev/null 2>&1 || {
+  echo "nft table 'inet fw4' not present — is the fw4 firewall running? Aborting." >&2
+  exit 1
+}
+command -v uci >/dev/null 2>&1 || { echo "uci not found — is this OpenWrt?" >&2; exit 1; }
+
+# Refuse to run if the service port is already permanently exposed from WAN
+# by some other rule: SPA would protect nothing. Our own SPA-gated redirect
+# (same name, ipset-gated) is fine and gets updated below.
+EXPOSED=$(uci show firewall 2>/dev/null | awk -v port="$SERVICE_PORT" -v ours="$REDIRECT_NAME" '
+  /^firewall\.[^.]+\.(name|src|src_dport|dest_port|proto|target|ipset)=/ {
+    split($0, a, "."); sec=a[2]
+    sub(/^firewall\.[^.]+\./, ""); split($0, b, "=")
+    key=b[1]; val=substr($0, length(key)+2); gsub(/'"'"'/, "", val)
+    v[sec, key]=val; secs[sec]=1
+  }
+  END {
+    for (sec in secs) {
+      if (v[sec,"name"] == ours) continue
+      if (v[sec,"src"] != "wan") continue
+      if (v[sec,"src_dport"] == port && v[sec,"target"] == "DNAT" && v[sec,"ipset"] == "")
+        print "redirect " v[sec,"name"] " forwards wan tcp/" port " permanently"
+      else if (v[sec,"dest_port"] == port && v[sec,"target"] == "ACCEPT" && v[sec,"proto"] != "udp")
+        print "rule " v[sec,"name"] " accepts wan tcp/" port " permanently"
+    }
+  }')
+if [ -n "$EXPOSED" ]; then
+  echo "ABORT: tcp/${SERVICE_PORT} is already exposed from WAN:" >&2
+  echo "$EXPOSED" >&2
+  echo "Remove or disable that permanent forward first, then re-run." >&2
+  exit 1
+fi
+
+# --- back up current config before touching it ---
+umask 077
+mkdir -p /root/fwknop
+chmod 700 /root/fwknop
+BACKUP_DIR="/root/fwknop/backup-$(date +%Y%m%d-%H%M%S)"
+mkdir -p "$BACKUP_DIR"
+for f in /etc/config/firewall /etc/config/fwknopd; do
+  [ -f "$f" ] && cp "$f" "$BACKUP_DIR/"
+done
+chmod 600 "$BACKUP_DIR"/* 2>/dev/null || true
+echo "Config backed up to $BACKUP_DIR"
 
 # --- install official packages (LuCI app is optional, for the QR code) ---
 if command -v apk >/dev/null 2>&1; then
@@ -39,9 +101,6 @@ else
 fi
 
 # --- generate keys on the router only, mode 600 ---
-umask 077
-mkdir -p /root/fwknop
-chmod 700 /root/fwknop
 if [ ! -s /root/fwknop/keys.txt ]; then
   fwknop --key-gen > /root/fwknop/keys.txt
 fi
@@ -106,6 +165,14 @@ uci set firewall."$REDIRECT_ID".ipset="$SET_NAME"
 uci set firewall."$REDIRECT_ID".reflection='0'
 
 # --- allow the SPA UDP packet itself to reach the router ---
+# Clean up Allow-SPA-* rules left by earlier runs with a different port.
+uci show firewall | sed -n "s/^firewall\.\([^.]*\)\.name='Allow-SPA-[0-9]*'$/\1/p" | while read -r old_id; do
+  old_name=$(uci -q get firewall."$old_id".name)
+  if [ "$old_name" != "Allow-SPA-${SPA_UDP_PORT}" ]; then
+    echo "Removing stale rule $old_name"
+    uci delete firewall."$old_id"
+  fi
+done
 RULE_NAME="Allow-SPA-${SPA_UDP_PORT}"
 RULE_ID=$(find_section rule "$RULE_NAME")
 if [ -z "$RULE_ID" ]; then
@@ -139,5 +206,5 @@ chmod 600 /root/fwknop/client.fwknoprc
 echo "SPA UDP ${SPA_UDP_PORT} ready"
 echo "Service tcp/${SERVICE_PORT} is SPA-gated to ${SERVICE_LAN_IP}"
 echo "Keys: /root/fwknop/keys.txt (mode 600). Client config: /root/fwknop/client.fwknoprc"
-echo "IMPORTANT: remove any old permanent WAN forward of tcp/${SERVICE_PORT},"
-echo "and make sure ${SPA_SERVER} is DNS-only (no CDN proxy) pointing at this router."
+echo "Make sure ${SPA_SERVER} is DNS-only (no CDN proxy) pointing at this router."
+echo "Backup of previous config: $BACKUP_DIR"
