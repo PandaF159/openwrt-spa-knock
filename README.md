@@ -12,6 +12,22 @@ Hide a self-hosted service (e.g. Vaultwarden) behind **fwknop SPA** (Single Pack
 
 This setup was built in response to the run of attacks and security advisories hitting self-hosted services through 2026. Vaultwarden alone had repeated advisories — privilege-escalation and 2FA issues in March, a brute-force-protection bypass in May, an SSRF in October, and further security-fix releases in November and December — while internet-facing edge and self-hosted systems were being actively exploited elsewhere. Patching is a race you can lose by a day; the safer default is that scanners can't reach the login page at all. That's what SPA gives you: the service simply isn't there until you knock.
 
+## SPA vs Tailscale
+
+| | This SPA setup | Tailscale |
+|---|---|---|
+| Public IP / DDNS | Required (public IPv4; fails behind CGNAT) | Not required — NAT traversal built in |
+| Client | Knock once, then use the normal app/browser; nothing stays running | App installed and VPN kept on (uses the phone's single VPN slot) |
+| Encryption | None by itself — relies on the service's TLS | WireGuard tunnel encrypts everything |
+| Identity & access control | Shared key + source IP; everyone behind that IP shares the window | Per-device identity, ACLs per user/service |
+| Devices that can't run a client | Works — anything that can reach the hostname after a knock from the same network | Needs a subnet router, or Funnel (which exposes it publicly again) |
+| Third-party dependency | None — your keys, your router | Tailscale account + coordination servers (DERP relays if direct connection fails) |
+| Exposure | Port invisible until knock; after knock, open to that IP for the timeout | Service never on the public internet at all |
+| Scope | One knocked port at a time; re-knock when IP changes or window expires | Whole mesh: MagicDNS, subnet routes, exit node, roaming across networks |
+| Revoking a device | Rotate the shared key everywhere | Remove the device in the admin console |
+
+**Verdict:** if you can keep Tailscale always on, it's simpler and stronger. SPA fits when you don't want a permanent VPN, the app doesn't play well with VPN/SSO gates, or you don't want a third-party control plane — at the cost of needing a public IPv4 and knocking before you connect.
+
 ## How it works
 
 ```
