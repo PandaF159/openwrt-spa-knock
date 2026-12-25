@@ -4,13 +4,13 @@
 
 [![Donate on Ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/pandaf159)
 
-用 **fwknop SPA**（Single Packet Authorization，單包授權）在 OpenWrt 上隱藏任何自架 TCP 服務（密碼庫、NAS 管理後台、家居自動化……）：服務埠平時對互聯網關閉，只有持有 SPA 密鑰的裝置敲門後，才暫時對該來源 IP 開放。
+用 **fwknop SPA**（Single Packet Authorization，單包授權）在 OpenWrt 上隱藏跑在內網主機的自架 TCP 服務（密碼庫、NAS 管理後台、家居自動化……）：服務埠平時對互聯網關閉，只有持有 SPA 密鑰的裝置敲門後，才暫時對該來源 IP 開放。
 
 > **測試狀態：** 這是作者在自己 OpenWrt 路由器（fw4/nftables）上保護 Vaultwarden 的實際做法。安裝腳本**未**在全新路由器或其他 OpenWrt 版本上完整重測——執行前請先閱讀，並用流動數據驗證後才依賴它。
 
 ## 為什麼是現在
 
-這套做法是回應 2026 年以來一連串針對自架服務的攻擊與安全公告而設。單是 Vaultwarden 就接連出事——3 月的權限提升與 2FA 問題、5 月的撞庫防護繞過、10 月的 SSRF，11 月和 12 月又有新的安全修復版本；同期其他面向互聯網的邊界與自架系統也被實際攻擊利用。打補丁是一場可以輸一天的競賽；更穩妥的預設，是掃描器根本連不到登入頁。SPA 提供的正是這一點：你不敲門，服務就像不存在一樣。
+這套做法是回應 2026 年以來一連串針對自架服務的攻擊與安全公告而設。單是 Vaultwarden 就接連出事——3 月的權限提升與 2FA 問題、5 月的撞庫防護繞過、10 月的 SSRF，11 月和 12 月又有新的安全修復版本；同期其他面向互聯網的邊界與自架系統也被實際攻擊利用。其中有些漏洞要先有已登入帳號才能利用——SPA 修不了已授權用戶的漏洞，下面的 CVE 表才是準確講法。但它們全部都要先連到服務，而打補丁是一場可以輸一天的競賽；更穩妥的預設，是掃描器根本連不到登入頁。SPA 提供的正是這一點：你不敲門，服務就像不存在一樣。
 
 ## SPA 與 Tailscale 比較
 
@@ -52,7 +52,7 @@ SPA 減少的是攻擊面，**不會修補**漏洞。必須先連到服務才能
 先把腳本下載到路由器（SSH）。執行前先閱讀內容——不要盲目 pipe 進 shell：
 
 ```sh
-wget -O openwrt-spa-setup.sh https://raw.githubusercontent.com/PandaF159/openwrt-spa-knock/main/openwrt-spa-setup.sh
+wget -O openwrt-spa-setup.sh https://raw.githubusercontent.com/PandaF159/openwrt-spa-knock/v0.1.0/openwrt-spa-setup.sh
 less openwrt-spa-setup.sh
 ```
 
@@ -73,7 +73,7 @@ sh openwrt-spa-setup.sh
 
 完成後請手動確認：
 
-- 舊有的服務埠**永久** WAN forward 已移除——否則 SPA 等於沒保護。
+- 如果腳本發現舊有的服務埠**永久** WAN forward 會直接中止——移除後再執行，否則 SPA 等於沒保護。
 - DDNS 主機名指向路由器公網 IP，而且是 **DNS only**（不要 Cloudflare 橙雲代理，它載不了 UDP 敲門封包）。
 - 服務跑在內網主機（DNAT 目標）上，不是路由器本身。
 
@@ -100,12 +100,12 @@ App：Android 用 Fwknop2，或 Tasker 執行本機 `fwknop`；iPhone 用 PortGu
 ## 移除
 
 ```sh
-/etc/init.d/fwknopd disable; /etc/init.d/fwknopd stop
-# 在 LuCI（Network → Firewall）或用 uci delete 移除
-# spa-svc redirect、spa_allow_svc ipset 與 Allow-SPA-* 規則，然後：
-uci commit firewall && /etc/init.d/firewall reload
-rm -rf /root/fwknop
+wget -O openwrt-spa-uninstall.sh https://raw.githubusercontent.com/PandaF159/openwrt-spa-knock/v0.1.0/openwrt-spa-uninstall.sh
+less openwrt-spa-uninstall.sh   # 先閱讀內容
+sh openwrt-spa-uninstall.sh     # KEEP_KEYS=1 可保留密鑰／備份
 ```
+
+它會先備份現有設定，再移除 SPA redirect／ipset／`Allow-SPA-*` 規則、停止 fwknopd、清除其 UCI 設定內的密鑰，並刪除 `/root/fwknop`。
 
 ## 絕不要 commit
 
@@ -123,7 +123,7 @@ rm -rf /root/fwknop
 - OpenWrt 版本：
 - SERVICE_LAN_IP：（例如 192.168.10.50）
 - SERVICE_PORT：（例如 8443）
-- SPA_UDP_PORT：（留空就幫我隨機選一個高位埠）
+- SPA_UDP_PORT：（留空就幫我隨機選一個高位埠並明確傳入；腳本預設是 41234）
 - SPA_SERVER：（我的 DDNS 主機名，DNS only）
 - FW_TIMEOUT 秒：（3600）
 
