@@ -49,7 +49,16 @@ SPA 减少的是攻击面，**不会修补**漏洞。必须先连到服务才能
 
 ## 安装
 
-在路由器上（SSH），改 dummy 值或用环境变量传入：
+先把脚本下载到路由器（SSH）。执行前先阅读内容——不要盲目 pipe 进 shell：
+
+```sh
+wget -O openwrt-spa-setup.sh https://raw.githubusercontent.com/PandaF159/openwrt-spa-knock/main/openwrt-spa-setup.sh
+less openwrt-spa-setup.sh
+```
+
+如果 `wget` 不支持 HTTPS，改在电脑上 clone repo（`git clone https://github.com/PandaF159/openwrt-spa-knock.git`）再用 `scp` 传过去。
+
+然后执行，改 dummy 值或用环境变量传入：
 
 ```sh
 SPA_UDP_PORT=41234 \
